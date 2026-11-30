@@ -179,6 +179,16 @@
     background: #1e40af;
 }
 
+.plamo-translator button[data-action="copy"]:enabled {
+    background: #16734b;
+    border-color: #22a06b;
+    color: #fff;
+}
+
+.plamo-translator button[data-action="copy"]:enabled:hover {
+    background: #11603b;
+}
+
 .plamo-translator button:disabled {
     opacity: 0.55;
     cursor: default;
