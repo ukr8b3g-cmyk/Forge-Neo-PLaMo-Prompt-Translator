@@ -40,7 +40,29 @@
         translation: ["Translation","訳文"],
         previous: ["Previous Positive prompt","変更前の Positive"],
         settings: ["Settings","設定"],
-        settingsTitle: ["LM Studio Settings","LM Studio 設定"],
+        settingsTitle: ["Translation Settings","翻訳設定"],
+        engine: ["Translation engine","翻訳方式"],
+        localMode: ["Local","ローカル"],
+        localPathLabel: ["Model folder (optional)","モデルフォルダー（任意）"],
+        localInfo: ["PLaMo 3 Translate 0.8B BF16 · 1.78 GB · Downloads on first Translate","PLaMo 3 Translate 0.8B BF16・約1.78 GB・初回の翻訳時に取得"],
+        localDevice: ["Device","実行デバイス"],
+        localCheck: ["Check Setup","セットアップ確認"],
+        localInstall: ["Install command","インストールコマンド"],
+        localCopyInstall: ["Copy install command","インストールコマンドをコピー"],
+        localInstallCopied: ["Command copied. Run it in a terminal on the Forge computer, then restart Forge.","コマンドをコピーしました。Forgeを動かしているPCのターミナルで実行し、Forgeを再起動してください。"],
+        localDeps: ["Local setup required. See the install command in Settings.","ローカル翻訳に必要なパッケージを設定のコマンドで導入してください。"],
+        localMissing: ["Model download required on first Translate.","最初の翻訳時にモデルを取得します。"],
+        localPath: ["Enter an absolute model folder path on the Forge computer.","Forgeを動かしているPCのモデルフォルダーを絶対パスで入力してください。"],
+        localIncomplete: ["The model folder is incomplete. Choose the full BF16 model folder or leave the field blank for the default.","モデルファイルがそろっていません。BF16版のフォルダーを選び直すか、既定の保存先を使う場合は欄を空にしてください。"],
+        localModelCode: ["This model folder has different PFN code. Use the supported BF16 model revision.","モデルのコードが対応版と異なります。対応するPFN公式BF16モデルを指定してください。"],
+        localDownloadFailed: ["Download failed. Check the network and available disk space.","モデルを取得できませんでした。通信と空き容量を確認してください。"],
+        localFailed: ["Local translation failed. Check the Forge terminal for details.","ローカル翻訳に失敗しました。Forgeのログを確認してください。"],
+        localNoGpu: ["CUDA is unavailable. Select CPU in Settings.","CUDAを利用できません。設定でCPUを選んでください。"],
+        localMemory: ["Not enough GPU memory. Select CPU in Settings or free VRAM.","VRAMが不足しています。設定でCPUを選ぶか、VRAMを空けてください。"],
+        localDownloading: ["Downloading PLaMo (1.78 GB)…","PLaMoを取得中（約1.78 GB）…"],
+        localWaiting: ["Waiting for Forge GPU queue…","ForgeのGPU処理を待機中…"],
+        localTranslating: ["Translating locally…","ローカルで翻訳中…"],
+        localLiveSetup: ["Run Translate once to set up the local model.","先に翻訳ボタンでローカルモデルをセットアップしてください。"],
         close: ["Close","閉じる"],
         urlLabel: ["Server URL","接続先 URL"],
         modelLabel: ["Model ID","モデル ID"],
@@ -126,6 +148,10 @@
         checking: "progress",
         modelUnknown: "progress",
         loadingModel: "progress",
+        localDownloading: "progress",
+        localWaiting: "progress",
+        localTranslating: "progress",
+        localMissing: "warning",
         unloading: "progress",
         notLoaded: "warning",
         alreadyUnloaded: "warning",
@@ -138,6 +164,7 @@
     let pending = false;
     let modelState = "modelUnknown";
     let modelCheck = 0;
+    let localAvailable = false;
 
     function setModelState(state) {
         modelState = state;
@@ -152,14 +179,17 @@
     }
 
     async function refreshModel() {
-        if (!config?.model) {
+        if (config?.mode !== "local" && !config?.model) {
             setModelState("modelNotFound");
             return;
         }
         const check = ++modelCheck;
         try {
             const reply = await send("status", {...config, timeout: Math.min(config.timeout, 5)});
-            if (check === modelCheck) setModelState(displayState(reply.status));
+            if (check === modelCheck) {
+                localAvailable = config.mode === "local" && reply.available && !reply.install_command;
+                setModelState(config.mode === "local" ? reply.status : displayState(reply.status));
+            }
         } catch {
             if (check === modelCheck) setModelState("modelStatusError");
         }
@@ -167,6 +197,9 @@
 
     function readDefaults() {
         return {
+            mode: opts.plamo_translator_mode ?? "lm",
+            local_path: opts.plamo_translator_local_path ?? "",
+            local_device: opts.plamo_translator_local_device ?? "cpu",
             url: opts.plamo_translator_url ?? "http://127.0.0.1:1234",
             model: opts.plamo_translator_model ?? "plamo-3-translate-0.8b",
             timeout: opts.plamo_translator_timeout ?? 60,
@@ -256,6 +289,8 @@
         const modelPicker = field("model-picker");
         const modelList = field("models");
         const modelFields = ["url", "model", "token"];
+        const localFields = ["local_path", "local_device"];
+        const engine = field("mode");
         const restore = field("restore-box");
         const positive = () => gradioApp().querySelector("#" + tab + "_prompt textarea");
 
@@ -276,23 +311,26 @@
         function cancelLive() { clearTimeout(liveTimer); liveDue = false; }
         function scheduleLive() {
             cancelLive();
-            if (!liveOn || composing || !source.value.trim()) return;
+            if (!liveOn || composing || !source.value.trim() || liveButton.disabled) return;
             liveTimer = setTimeout(() => { liveDue = true; render(); }, 800);
         }
         function renderLive() {
-            liveButton.textContent = `${japanese() ? "自動翻訳" : "Live"} ${liveOn ? "ON" : "OFF"}`;
+            liveButton.disabled = config.mode === "local" && !localAvailable;
+            const liveEnabled = liveOn && !liveButton.disabled;
+            liveButton.textContent = `${japanese() ? "自動翻訳" : "Live"} ${liveEnabled ? "ON" : "OFF"}`;
             liveButton.title = japanese()
                 ? "入力が止まると自動翻訳します。もう一度押すとオフになります。Sendは手動です。"
                 : "Automatically translates after you stop typing. Click again to turn off. Send remains manual.";
-            liveButton.setAttribute("aria-pressed", String(liveOn));
-            liveButton.style.background = liveOn ? "#b83232" : "";
-            liveButton.style.color = liveOn ? "#fff" : "";
-            if (liveDue && !pending && !request && !composing && root.isConnected) {
+            if (liveButton.disabled) liveButton.title = t("localLiveSetup");
+            liveButton.setAttribute("aria-pressed", String(liveEnabled));
+            liveButton.style.background = liveEnabled ? "#b83232" : "";
+            liveButton.style.color = liveEnabled ? "#fff" : "";
+            if (liveEnabled && liveDue && !pending && !request && !composing && root.isConnected) {
                 liveDue = false;
                 const expected = revision;
                 queueMicrotask(() => {
-                    if (liveOn && expected === revision && !pending && !request && root.isConnected) void translate();
-                    else if (liveOn && expected === revision && root.isConnected) liveDue = true;
+                    if (liveOn && !liveButton.disabled && expected === revision && !pending && !request && root.isConnected) void translate();
+                    else if (liveOn && !liveButton.disabled && expected === revision && root.isConnected) liveDue = true;
                 });
             }
         }
@@ -309,10 +347,12 @@
 
 
         function renderModelState() {
-            const label = t(modelState);
+            const engineLabel = config.mode === "local" ? t("localMode") : "LM Studio";
+            const label = (engine ? engineLabel + " · " : "") + errorText(modelState);
             modelIndicator.dataset.state = modelState;
             modelIndicator.dataset.tone = statusTones[modelState] ?? "error";
             if (modelIndicator.textContent !== label) modelIndicator.textContent = label;
+            renderLive();
         }
 
         function showSettingsStatus(...statuses) {
@@ -355,7 +395,9 @@
                 select.value = selected;
             }
             renderDirection();
-            button("check").title = t("checkHint");
+            const local = engine?.value === "local";
+            button("check").textContent = t(local ? "localCheck" : "check");
+            button("check").title = t(local ? "localCheck" : "checkHint");
             renderModelState();
             render();
         }
@@ -389,15 +431,16 @@
             button("append").disabled = !valid || Boolean(request) || !result.value.trim() || hasPromptSyntax(result.value);
             button("check").disabled = pending;
             const needsSave = unloadTargetChanged();
-            button("unload").disabled = pending || !config.model || needsSave;
+            button("unload").disabled = pending || (config.mode !== "local" && !config.model) || needsSave;
             unloadHint.hidden = !needsSave;
             button("save").disabled = pending;
             button("undo").disabled = !lastAppend;
         }
 
-        function invalidate() {
+        function invalidate(retranslate = true) {
             revision += 1;
-            scheduleLive();
+            if (retranslate) scheduleLive();
+            else cancelLive();
             if (result.value && !request) status.textContent = t("stale");
             render();
         }
@@ -407,23 +450,79 @@
             field("auto_unload").checked = config.auto_unload;
             if (finalComma) finalComma.checked = config.final_comma;
             field("idle_seconds").disabled = !config.auto_unload;
+            if (engine) {
+                engine.value = config.mode;
+                for (const key of localFields) field(key).value = config[key];
+                renderEngine();
+            }
             checkedModels = null;
             modelPicker.hidden = true;
         }
 
         function draft() {
+            const local = engine?.value === "local";
             return {
-                url: field("url").value,
-                model: field("model").value,
+                mode: engine?.value ?? "lm",
+                local_path: field("local_path")?.value ?? "",
+                local_device: field("local_device")?.value ?? "cpu",
+                url: local ? config.url : field("url").value,
+                model: local ? config.model : field("model").value,
                 timeout: field("timeout").valueAsNumber,
                 max_tokens: Number(field("max_tokens").value),
-                token: field("token").value,
+                token: local ? config.token : field("token").value,
             };
         }
 
         function unloadTargetChanged() {
+            if (engine && engine.value !== config.mode) return true;
+            if (config.mode === "local" && engine) return localFields.some(key => field(key).value !== config[key]);
             return modelFields.some(key => field(key).value !== config[key]);
         }
+
+        function renderEngine() {
+            const local = engine.value === "local";
+            for (const element of settings.querySelectorAll("[data-lm]")) element.hidden = local;
+            for (const element of settings.querySelectorAll("[data-local]")) element.hidden = !local;
+            button("check").textContent = t(local ? "localCheck" : "check");
+            button("check").title = t(local ? "localCheck" : "checkHint");
+            if (local) modelPicker.hidden = true;
+            field("install-box").hidden = true;
+            button("copy-install").hidden = true;
+        }
+
+        async function inspectLocal() {
+            const values = draft();
+            try {
+                const reply = await send("check", values);
+                if (!settings.open || engine.value !== "local"
+                    || localFields.some(key => field(key).value !== values[key])) return;
+                field("local_path").placeholder = reply.path ?? "";
+                field("install-command").value = reply.install_command ?? "";
+                field("install-box").hidden = button("copy-install").hidden = !reply.install_command;
+                showSettingsStatus(reply.status);
+            } catch {
+                if (settings.open && engine.value === "local") showSettingsStatus("request");
+            }
+        }
+
+        engine?.addEventListener("change", () => {
+            checkedModels = null;
+            renderEngine();
+            showSettingsStatus();
+            render();
+            if (engine.value === "local") void inspectLocal();
+        });
+        for (const key of localFields) field(key)?.addEventListener("input", render);
+        button("copy-install")?.addEventListener("click", async () => {
+            const command = field("install-command");
+            try {
+                await navigator.clipboard.writeText(command.value);
+                showSettingsStatus("localInstallCopied");
+            } catch {
+                command.focus();
+                command.select();
+            }
+        });
 
         field("auto_unload").addEventListener("change", () => {
             field("idle_seconds").disabled = !field("auto_unload").checked;
@@ -515,6 +614,7 @@
         gear.addEventListener("click", () => {
             showSettingsStatus();
             openDialog(settings, gear);
+            if (engine?.value === "local") void inspectLocal();
         });
         button("close-settings").addEventListener("click", () => settings.close());
         button("languages").addEventListener("click", () => openDialog(languageMenu, button("languages")));
@@ -547,10 +647,14 @@
         button("check").addEventListener("click", async () => {
             if (pending) return;
             const values = draft();
+            if (values.mode === "local") {
+                await inspectLocal();
+                return;
+            }
             busy(true);
             checkedModels = null;
             showSettingsStatus("checking");
-            const sameDraft = () => modelFields.every(key => field(key).value === values[key]);
+            const sameDraft = () => engine?.value !== "local" && modelFields.every(key => field(key).value === values[key]);
             const currentModel = !unloadTargetChanged();
             try {
                 const reply = await send("check", values);
@@ -596,7 +700,7 @@
         });
 
         button("unload").addEventListener("click", async () => {
-            if (pending || !config.model || unloadTargetChanged()) return;
+            if (pending || (config.mode !== "local" && !config.model) || unloadTargetChanged()) return;
             busy(true);
             showSettingsStatus("unloading");
             try {
@@ -635,12 +739,14 @@
                     showSettingsStatus(reply.status);
                     return;
                 }
-                const next = {...reply.config, token: values.token};
-                const changed = ["url", "model", "timeout", "max_tokens", "token"].some((key) => next[key] !== config[key]);
+                const next = {...config, ...reply.config, token: values.token};
+                const engineChanged = ["mode", ...localFields].some(key => next[key] !== config[key]);
+                const changed = engineChanged || ["url", "model", "timeout", "max_tokens", "token"].some(key => next[key] !== config[key]);
                 config = next;
+                if (engineChanged) localAvailable = false;
                 for (const panel of panels.values()) {
                     panel.fillSettings();
-                    if (changed) panel.invalidate();
+                    if (changed) panel.invalidate(!engineChanged);
                 }
                 if (!changed || !result.value) status.textContent = t("saved");
                 settings.close();
@@ -668,6 +774,7 @@
             accepted = -1;
             status.textContent = t("modelUnknown");
             busy(true);
+            let progress;
             try {
                 await refreshModel();
                 if (request !== current) return;
@@ -675,8 +782,20 @@
                     status.textContent = t("discarded");
                     return;
                 }
-                if (modelState === "notLoaded") setModelState("loadingModel");
-                status.textContent = t(modelState === "loadingModel" ? "loadingModel" : (Array.from(source.value).length > 2000 ? "translatingLong" : "translating"));
+                if (config.mode === "local") {
+                    status.textContent = "";
+                    progress = setInterval(async () => {
+                        try {
+                            const reply = await send("status", config);
+                            if (request === current && ["localDownloading", "localWaiting", "loadingModel", "localTranslating"].includes(reply.status)) {
+                                setModelState(reply.status);
+                            }
+                        } catch { /* The translation reply reports request failures. */ }
+                    }, 700);
+                } else {
+                    if (modelState === "notLoaded") setModelState("loadingModel");
+                    status.textContent = t(modelState === "loadingModel" ? "loadingModel" : (Array.from(source.value).length > 2000 ? "translatingLong" : "translating"));
+                }
                 const reply = await send("translate", {...config, source: source.value, target: targetLanguage.value, source_lang: sourceLanguage.value});
                 if (reply.status === "translated" || reply.status === "partial") setModelState("ready");
                 if (request !== current) return;
@@ -699,6 +818,7 @@
             } catch {
                 if (request === current) status.textContent = t("request") + (result.value ? " " + t("oldResult") : "");
             } finally {
+                clearInterval(progress);
                 if (request === current) request = null;
                 busy(false);
                 void refreshModel();

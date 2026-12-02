@@ -1,13 +1,13 @@
 [日本語](#日本語)
 
-# PLaMo Translator for Forge-Neo — v1.2.0
+# PLaMo Translator for Forge-Neo — v1.3.0
 
-Translate prompts among 53 languages in [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) or reForge. The panel sits below the Positive prompt in txt2img and img2img. [LM Studio](https://lmstudio.ai/) runs PLaMo 3 Translate locally.
+Translate prompts among 53 languages from a panel under Positive in txt2img and img2img. The extension works with [Forge Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) and reForge. Choose between [LM Studio](https://lmstudio.ai/) and the official BF16 model running inside the WebUI.
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Live translation** translates automatically after you stop typing. Turn it on with **Live OFF** beside **Translate**.
-- **Replace the final period with a comma** is on by default. For example, `Soft lighting.` becomes `Soft lighting,`, so you can continue typing tags in Positive. Turn it off in the gear menu and click **Save** to keep the final period.
+- **Local translation** runs PLaMo 3 Translate 0.8B BF16 in Forge. The first **Translate** downloads the model when needed. Switch engines from the same settings panel. [Local setup](#local-translation)
+- **Copy** is green when a translation is available.
 
 ![PLaMo Translator panel in Forge-Neo](docs/images/forge-neo-translator.png)
 
@@ -21,11 +21,13 @@ Translate prompts among 53 languages in [Stable Diffusion WebUI Forge - Neo](htt
 https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator.git
 ```
 
-For a manual install, download **Source code (zip)** from [Release v1.2.0](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v1.2.0). Extract its top-level folder into the Forge-Neo or reForge `extensions` directory, then restart the WebUI. The extension folder should directly contain `scripts/`, `javascript/`, `languages.json`, `plamo_backend.py`, and `style.css`.
+For a manual install, download **Source code (zip)** from [Release v1.3.0](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v1.3.0). Extract its top-level folder into the Forge Neo or reForge `extensions` directory, then restart the WebUI. The extension folder should directly contain `scripts/`, `javascript/`, `languages.json`, `plamo_backend.py`, `plamo_local.py`, and `style.css`.
 
 To update, use **Extensions → Installed → Check for updates → Apply and restart UI**, then reload the browser. For a manual update, replace the existing extension's files; avoid keeping a second copy alongside it. The original [v0.9 release](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v0.9) remains available separately.
 
 ## Install LM Studio and download PLaMo
+
+To run translation inside Forge, choose **Local** in the translator's gear menu. See [Local translation](#local-translation) for setup.
 
 1. Open the [official LM Studio download page](https://lmstudio.ai/download), download the LM Studio installer for your OS, and run it. On Windows, choose **Download LM Studio for Windows**.
 2. Open **Discover** in LM Studio and search for `pfnet/plamo-3-translate-0.8b-GGUF`. Select the result from **pfnet**, then download `plamo-3-translate-0.8b-Q4_K_M.gguf` under **Download Options**. It is about 0.57 GB. [Official PLaMo model card](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) · [LM Studio model download guide](https://lmstudio.ai/docs/app/basics/download-model)
@@ -51,10 +53,21 @@ To update, use **Extensions → Installed → Check for updates → Apply and re
 
 ## Translate and send
 
+### Local translation
+
+1. Open the gear menu, set **Translation engine** to **Local**, then click **Save**. To switch back, select **LM Studio** and save. The extension keeps the saved server URL and model ID.
+2. Leave **Model folder** blank and click **Translate** with source text. If the model is missing, the first request downloads the official PLaMo 3 Translate 0.8B BF16 model (about 1.78 GB), loads it, and translates. The status display shows each step. The default folder is `LLM/plamo-3-translate-0.8b` inside Forge's model directory. To reuse the same complete BF16 model from ComfyUI, enter its absolute folder path.
+3. The local device defaults to **CPU**. Select **GPU (CUDA)** to use the Forge GPU. GPU translation waits for the Forge queue and returns the translation model to CPU memory afterward. **Unload Now** frees the cached translation model.
+4. Once the model is available, use **Live**, **Copy**, and **Send** as usual.
+
+**Check Setup** displays the install command for the Python environment that runs the WebUI. Local mode requires PyTorch, Accelerate, Numba, Hugging Face Hub, and **Transformers 4.56.0 or newer**. Some reForge builds pin an older Transformers. In that case, Local displays the upgrade requirement. Keep using LM Studio in those builds until you have a reForge environment with compatible dependencies.
+
+### Prompt actions
+
 - Open **▾** beside the direction button to select **Source language** and **Translate to**. Normally leave **Source language** on **Auto**. If the source is not recognized correctly, select its language manually.
 - **Translate to** is the destination language. For image prompts, start with **English**, or choose **Chinese** when that suits the image model you use. You can also translate into Japanese or any of PLaMo's other supported languages. The output language is always selected explicitly.
 - Enter text or use **Import Positive** to copy the current Positive prompt into the source. Natural-language text can contain ordinary parentheses and brackets, such as `(adult)` and `[front view]`. Add explicit controls such as `<lora:portrait:0.8>` and `(red coat:1.2)` directly in Positive.
-- Click **Translate**. If the selected model is unloaded, the extension asks LM Studio to load it. **Test Connection** can also load the selected model and verify that it is ready.
+- Click **Translate**. In LM Studio mode, the extension loads the selected model if needed. **Test Connection** can also load it and verify that it is ready.
 - To keep typing tags after a translation, **Settings → Replace the final period with a comma** is on by default. For example, `Soft lighting.` becomes `Soft lighting,`. Turn it off and click **Save** to keep the period in future translations. This applies to both Translate and Live.
 - Edit the translation or use **Copy**. Choose **Add** to append it to Positive or **Rep** to replace Positive, then click **Send**. Send preserves the text in the translation field, including ordinary punctuation. Forge interprets that text using its prompt settings when generating. **Undo** restores the previous prompt when it has not been edited since Send.
 - Enable **Auto-unload** to free the translation model after the selected idle time. **Unload Now** releases the selected model immediately. The next translation loads it again.
@@ -115,10 +128,10 @@ The v1.1 update was tested with Forge Neo (Gradio 4.40.0) and real LM Studio on 
 
 [PLaMo 3 Translate](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) と [LM Studio](https://lmstudio.ai/) を使って、Forge-Neo・reForge のプロンプトを53言語間で翻訳する拡張です。txt2img・img2img の Positive 直下に翻訳パネルが追加されます。翻訳はローカルで行います。
 
-### v1.2.0の新機能
+### v1.3.0の新機能
 
-- **自動翻訳（Live）** は、入力が止まると自動で翻訳します。**Translate** の隣の **自動翻訳 OFF** を押すとオンになります。
-- **訳文末尾のピリオドをカンマにする** は初期設定でオンです。`Soft lighting.` が `Soft lighting,` になり、Positiveで続けてタグを入力しやすくなります。ピリオドを残す場合は、歯車の設定でオフにして **保存** します。
+- **ローカル翻訳**を追加しました。PLaMo 3 Translate 0.8B BF16をWebUI内で実行します。モデルがなければ最初の **翻訳** で取得します。[設定と使い方](#ローカル翻訳)
+- 訳文があると **Copy** ボタンが緑になります。
 
 ![Forge-Neo の PLaMo Translator パネル](docs/images/forge-neo-translator.png)
 
@@ -132,11 +145,13 @@ The v1.1 update was tested with Forge Neo (Gradio 4.40.0) and real LM Studio on 
 https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator.git
 ```
 
-手動で導入する場合は、[v1.2.0 Release](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v1.2.0) の **Source code (zip)** を展開し、展開したフォルダーを Forge-Neo または reForge の `extensions` に入れて再起動します。拡張フォルダーの直下に `scripts/`、`javascript/`、`languages.json`、`plamo_backend.py`、`style.css` がある状態にします。
+手動で導入する場合は、[v1.3.0リリース](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v1.3.0) の **Source code (zip)** を展開し、展開したフォルダーを Forge Neo または reForge の `extensions` に入れて再起動します。拡張フォルダーの直下に `scripts/`、`javascript/`、`languages.json`、`plamo_backend.py`、`plamo_local.py`、`style.css` がある状態にします。
 
 更新は **Extensions → Installed → Check for updates → Apply and restart UI** から行い、ブラウザーも再読み込みします。手動更新の場合は既存の拡張フォルダー内を入れ替え、同じ拡張を二重に入れないようにしてください。従来の [v0.9 Release](https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator/releases/tag/v0.9) もそのまま残しています。
 
 ### LM Studio のインストールとモデルのダウンロード
+
+Forge内で翻訳する場合は、翻訳パネルの歯車で **ローカル** を選べます。[ローカル翻訳の手順](#ローカル翻訳)
 
 1. [LM Studio 公式ダウンロードページ](https://lmstudio.ai/download) から、お使いの OS 用の LM Studio インストーラーをダウンロードして実行します。Windows では **Download LM Studio for Windows** を選びます。
 2. LM Studio の **Discover** を開き、`pfnet/plamo-3-translate-0.8b-GGUF` を検索します。配布元が **pfnet** のモデルを選び、**Download Options** から `plamo-3-translate-0.8b-Q4_K_M.gguf`（約0.57 GB）をダウンロードします。 [公式モデル](https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF) · [LM Studio 公式のモデル取得手順](https://lmstudio.ai/docs/app/basics/download-model)
@@ -161,6 +176,17 @@ https://github.com/ukr8b3g-cmyk/Forge-Neo-PLaMo-Prompt-Translator.git
 </p>
 
 ### 翻訳とプロンプトへの反映
+
+#### ローカル翻訳
+
+1. 翻訳パネルの歯車で **翻訳方式 → ローカル → 保存** を選びます。**LM Studio** に切り替えて保存すると、以前の接続先とモデルIDで使えます。
+2. **モデルフォルダー** を空欄にし、原文を入れて **翻訳** を押します。モデルが未取得なら公式のPLaMo 3 Translate 0.8B BF16（約1.78 GB）を取得し、読み込んでそのまま翻訳します。進み具合はパネルに表示されます。保存先はForgeのモデルフォルダー内の `LLM/plamo-3-translate-0.8b` です。ComfyUIで取得した同じBF16モデルを使う場合は、そのフォルダーの絶対パスを入力します。
+3. 初期値は **CPU** です。**GPU (CUDA)** を選ぶとForgeの生成キューを待ち、翻訳後にモデルをCPUメモリーに戻します。**今すぐアンロード** で保持中の翻訳モデルを解放できます。
+4. モデル取得後は **自動翻訳（Live）**、**コピー**、**反映（Send）** が使えます。
+
+**セットアップ確認** では、WebUIを起動しているPython向けの導入コマンドを表示します。ローカル翻訳にはPyTorch、Accelerate、Numba、Hugging Face Hub、**Transformers 4.56.0以上** が必要です。古いTransformersを固定しているreForgeでは更新条件を表示します。その環境では、対応する依存関係を用意できるまではLM Studioを使えます。
+
+#### プロンプト操作
 
 - 方向ボタン横の **▾** で言語を選びます。左の **Source language（原文の言語）** は、通常 **Auto（自動）** のままで使えます。原文の言語をうまく認識できない場合だけ、手動で選んでください。
 - 右の **Translate to（翻訳先）** は、出力したい言語です。画像生成プロンプトでは、まず **英語** を基本に、使う画像モデルに合わせて **中国語** などを選びます。日本語への確認用の翻訳や、PLaMoが対応するほかの言語への翻訳にも使えます。翻訳先は自動ではなく、必ず指定します。

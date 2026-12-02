@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gradio as gr
-from anyio import fail_after
+from anyio import fail_after, to_thread
 
 try:
     from gradio.context import get_blocks_context
@@ -28,10 +28,20 @@ backend_spec = importlib.util.spec_from_file_location(
 )
 backend = importlib.util.module_from_spec(backend_spec)
 backend_spec.loader.exec_module(backend)
+local_spec = importlib.util.spec_from_file_location(
+    "forge_plamo_local", Path(__file__).resolve().parents[1] / "plamo_local.py"
+)
+local_backend = importlib.util.module_from_spec(local_spec)
+local_spec.loader.exec_module(local_backend)
+local_model = local_backend.LocalModel(backend)
 
 PREFIX = "plamo_translator_"
 TABS = ("txt2img", "img2img")
+LOCAL_KEY = ("local", "")
 DEFAULTS = {
+    "mode": "lm",
+    "local_path": "",
+    "local_device": "cpu",
     "url": backend.DEFAULT_URL,
     "model": backend.DEFAULT_MODEL,
     "timeout": backend.DEFAULT_TIMEOUT,
@@ -58,6 +68,9 @@ idle_models = {}
 
 def register_settings():
     labels = {
+        "mode": "翻訳方式",
+        "local_path": "ローカルモデルのフォルダー",
+        "local_device": "ローカル翻訳の実行デバイス",
         "url": "LM Studio の接続先",
         "model": "LM Studio のモデル ID",
         "timeout": "翻訳全体のタイムアウト（秒）",
@@ -99,7 +112,10 @@ async def unload_when_idle(key, model, deadline):
         async with active:
             if idle_models.get(key) is not model or model.task is not task:
                 return
-            await backend.unload(model.config, model.token, key[1])
+            if key == LOCAL_KEY:
+                await to_thread.run_sync(local_model.unload)
+            else:
+                await backend.unload(model.config, model.token, key[1])
     except backend.TranslationError as error:
         if str(error) != "missing":
             logger.warning("PLaMo auto-unload failed: %s", error)
@@ -139,6 +155,22 @@ def idle_settings(request):
     return {"auto_unload": enabled, "idle_seconds": seconds}
 
 
+def local_settings(request, use_saved=False):
+    values = {
+        key: request.get(key, getattr(shared.opts, PREFIX + key, DEFAULTS[key]) if use_saved else DEFAULTS[key])
+        for key in ("mode", "local_path", "local_device")
+    }
+    if values["mode"] not in ("lm", "local") or values["local_device"] not in ("gpu", "cpu"):
+        raise backend.TranslationError("request")
+    path = values["local_path"]
+    if not isinstance(path, str) or len(path) > 2048 or any(ord(char) < 32 for char in path):
+        raise backend.TranslationError("localPath")
+    values["local_path"] = path = path.strip()
+    if path and not Path(path).expanduser().is_absolute():
+        raise backend.TranslationError("localPath")
+    return values
+
+
 async def translate(config, token, source, target, source_lang="auto"):
     key = None
 
@@ -162,7 +194,17 @@ async def handle(request):
     action = request.get("action")
     if action == "defaults":
         return {"status": "defaults", "config": {key: getattr(shared.opts, PREFIX + key) for key in DEFAULTS}}
+    try:
+        selection = local_settings(request, use_saved=action == "save")
+    except (backend.TranslationError, RuntimeError) as error:
+        return {"status": str(error) if isinstance(error, backend.TranslationError) else "localPath"}
+    local = selection["mode"] == "local"
     if action in ("check", "status"):
+        if local:
+            try:
+                return await to_thread.run_sync(local_model.status, selection)
+            except OSError:
+                return {"status": "localPath"}
         try:
             config = backend.settings(request)
             models = await backend.inspect_models(config, request.get("token", ""))
@@ -176,15 +218,38 @@ async def handle(request):
         return {"status": "busy"}
     async with active:
         try:
+            if local and action == "translate":
+                config = {**selection, **backend.translation_settings(request)}
+                source, target, source_lang = request.get("source"), request.get("target"), request.get("source_lang", "auto")
+                backend.validate_source(source, target, source_lang)
+                stop_unload(LOCAL_KEY)
+                try:
+                    return await to_thread.run_sync(local_model.translate, config, source, target, source_lang)
+                finally:
+                    if local_model.loaded is not None and getattr(shared.opts, PREFIX + "auto_unload"):
+                        model = IdleModel({}, "", time.monotonic())
+                        idle_models[LOCAL_KEY] = model
+                        arm_unload(LOCAL_KEY, model)
+            if local and action == "unload":
+                stop_unload(LOCAL_KEY)
+                unloaded = await to_thread.run_sync(local_model.unload)
+                return {"status": "unloadedNow" if unloaded else "alreadyUnloaded"}
+            if local and action != "save":
+                return {"status": "request"}
             config = backend.settings(request)
             token = request.get("token", "")
             if action == "save":
+                previous_selection = local_settings({}, use_saved=True)
+                config.update(selection)
                 config.update(idle_settings(request))
                 final_comma = request.get("final_comma", getattr(shared.opts, PREFIX + "final_comma"))
                 if type(final_comma) is not bool:
                     raise backend.TranslationError("request")
                 config["final_comma"] = final_comma
                 save_defaults(config)
+                if selection != previous_selection:
+                    stop_unload(LOCAL_KEY)
+                    await to_thread.run_sync(local_model.unload)
                 for key, model in list(idle_models.items()):
                     if config["auto_unload"]:
                         arm_unload(key, model)
@@ -258,19 +323,25 @@ PANEL = """
     <label><span data-text="targetLanguage">Translate to</span><select data-field="target-language">__LANGUAGES__</select></label>
   </div>
 </dialog>
-<dialog class="plamo-settings" aria-label="LM Studio Settings" data-label="settingsTitle">
+<dialog class="plamo-settings" aria-label="Translation Settings" data-label="settingsTitle">
   <div class="plamo-settings-head">
-    <strong data-text="settingsTitle">LM Studio Settings</strong>
+    <strong data-text="settingsTitle">Translation Settings</strong>
     <button type="button" data-action="close-settings" data-label="close" data-tooltip="close" aria-label="Close"><span aria-hidden="true">×</span></button>
   </div>
   <div class="plamo-settings-fields">
-    <label class="plamo-full"><span data-text="urlLabel">Server URL</span><input data-field="url" type="url" placeholder="http://127.0.0.1:1234" spellcheck="false"></label>
-    <label class="plamo-full"><span data-text="modelLabel">Model ID</span><input data-field="model" type="text" spellcheck="false" autocomplete="off"></label>
+    <label class="plamo-full"><span data-text="engine">Translation engine</span><select data-field="mode"><option value="lm">LM Studio</option><option value="local" data-text="localMode">Local</option></select></label>
+    <label class="plamo-full" data-lm><span data-text="urlLabel">Server URL</span><input data-field="url" type="url" placeholder="http://127.0.0.1:1234" spellcheck="false"></label>
+    <label class="plamo-full" data-lm><span data-text="modelLabel">Model ID</span><input data-field="model" type="text" spellcheck="false" autocomplete="off"></label>
     <label class="plamo-full" data-field="model-picker" hidden><span data-text="models">Available models</span><select data-field="models"></select></label>
+    <label class="plamo-full" data-local hidden><span data-text="localPathLabel">Model folder (optional)</span><input data-field="local_path" type="text" spellcheck="false" autocomplete="off"></label>
+    <span class="plamo-full plamo-status" data-field="local-info" data-local data-text="localInfo" hidden>PLaMo 3 Translate 0.8B BF16 · 1.78 GB · Downloads on first Translate</span>
+    <label class="plamo-full" data-local hidden><span data-text="localDevice">Device</span><select data-field="local_device"><option value="cpu">CPU</option><option value="gpu">GPU (CUDA)</option></select></label>
+    <label class="plamo-full" data-field="install-box" hidden><span data-text="localInstall">Install command</span><input data-field="install-command" type="text" readonly></label>
+    <button type="button" class="plamo-full" data-action="copy-install" data-text="localCopyInstall" hidden>Copy install command</button>
     <label><span data-text="timeoutLabel">Total timeout (seconds)</span><input data-field="timeout" type="number" min="1" max="600" step="1"></label>
     <label><span data-text="maxTokens">Maximum output tokens</span><select data-field="max_tokens"><option>256</option><option selected>512</option><option>1024</option><option>2048</option></select></label>
     <span class="plamo-full plamo-status" data-text="tokensHint">Per segment. The combined translation can exceed this limit.</span>
-    <label class="plamo-full"><span data-text="token">API token (optional)</span><input data-field="token" type="password" autocomplete="off"></label>
+    <label class="plamo-full" data-lm><span data-text="token">API token (optional)</span><input data-field="token" type="password" autocomplete="off"></label>
     <label class="plamo-check"><input data-field="auto_unload" type="checkbox"><span data-text="autoUnload">Auto-unload</span></label>
     <label><span data-text="idleSeconds">Idle time (seconds)</span><input data-field="idle_seconds" type="number" min="1" step="1" disabled></label>
     <label class="plamo-check plamo-full"><input data-field="final_comma" type="checkbox" checked><span data-text="finalComma">Replace the final period with a comma</span></label>

@@ -46,7 +46,6 @@ class TranslationError(Exception):
 def settings(payload):
     url = payload.get("url")
     model = payload.get("model")
-    timeout = payload.get("timeout")
     if not isinstance(url, str) or len(url) > 200:
         raise TranslationError("url")
     try:
@@ -65,13 +64,17 @@ def settings(payload):
         raise TranslationError("url") from None
     if not isinstance(model, str) or len(model) > 200 or any(ord(c) < 32 for c in model):
         raise TranslationError("model")
+    return {"url": f"http://{address}:{port}", "model": model.strip(), **translation_settings(payload)}
+
+
+def translation_settings(payload):
+    timeout = payload.get("timeout")
     if type(timeout) is not int or not 1 <= timeout <= 600:
         raise TranslationError("timeout_value")
     max_tokens = payload.get("max_tokens", DEFAULT_MAX_TOKENS)
     if type(max_tokens) is not int or max_tokens not in (256, 512, 1024, 2048):
         raise TranslationError("tokens_value")
-    return {"url": f"http://{address}:{port}", "model": model.strip(), "timeout": timeout,
-            "max_tokens": max_tokens}
+    return {"timeout": timeout, "max_tokens": max_tokens}
 
 
 async def request(config, token, path, payload=None):
@@ -246,43 +249,30 @@ def validate_output(text):
         raise TranslationError("output_size")
 
 
-async def translate_piece(config, token, instance_id, context_length, source, target, source_lang):
+async def translate_segments(source, complete_segment):
     if len(source) <= MAX_CHUNK_CHARS:
-        max_tokens = config.get("max_tokens", DEFAULT_MAX_TOKENS)
-        system = f"[plamo-translate]\ntarget_lang={target}"
-        if source_lang != "auto":
-            system += f"\nsource_lang={source_lang}"
         try:
-            # Retain the conservative byte-fallback preflight, splitting instead of
-            # rejecting long input. All pieces share the outer total deadline.
-            if type(context_length) is int and len(source.encode("utf-8")) + max_tokens + 128 > context_length:
-                raise TranslationError("context")
-            response = await request(config, token, "/v1/chat/completions", {
-                "model": instance_id,
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": source}],
-                "temperature": 0, "max_tokens": max_tokens, "stop": STOP, "stream": False,
-            })
+            text, complete = await complete_segment(source)
         except TranslationError as error:
             if str(error) != "context" or len(source.strip()) < MIN_RETRY_CHARS:
                 raise
         else:
-            text, complete = read_completion(response)
             if complete or len(source.strip()) < MIN_RETRY_CHARS:
                 return text, complete
 
     source = source.strip()
     start, limit = (1, MAX_CHUNK_CHARS) if len(source) > MAX_CHUNK_CHARS else (len(source) // 4, len(source) // 2)
     head, separator, tail = split_source(source, start, limit)
-    left, complete = await translate_piece(config, token, instance_id, context_length, head, target, source_lang)
+    left, complete = await translate_segments(head, complete_segment)
     if not complete:
         return left, False
-    right, complete = await translate_piece(config, token, instance_id, context_length, tail, target, source_lang)
+    right, complete = await translate_segments(tail, complete_segment)
     joined = left.rstrip() + (separator or " ") + right.lstrip()
     validate_output(joined)
     return joined, complete
 
 
-async def translate(config, token, source, target, on_use=None, source_lang="auto"):
+def validate_source(source, target, source_lang):
     if target not in LANGUAGES or (source_lang != "auto" and source_lang not in LANGUAGES):
         raise TranslationError("language")
     if not isinstance(source, str) or not source.strip():
@@ -291,6 +281,10 @@ async def translate(config, token, source, target, on_use=None, source_lang="aut
         raise TranslationError("size")
     if CONTROL_TOKEN.search(source) or PROMPT_SYNTAX.search(source):
         raise TranslationError("syntax")
+
+
+async def translate(config, token, source, target, on_use=None, source_lang="auto"):
+    validate_source(source, target, source_lang)
     if not config["model"]:
         raise TranslationError("model")
 
@@ -298,7 +292,23 @@ async def translate(config, token, source, target, on_use=None, source_lang="aut
         instance_id, context_length = await prepare_model(config, token)
         if on_use is not None:
             on_use(instance_id)
-        text, complete = await translate_piece(config, token, instance_id, context_length, source, target, source_lang)
+        max_tokens = config.get("max_tokens", DEFAULT_MAX_TOKENS)
+        system = f"[plamo-translate]\ntarget_lang={target}"
+        if source_lang != "auto":
+            system += f"\nsource_lang={source_lang}"
+
+        async def complete_segment(piece):
+            # The byte-fallback estimate splits input conservatively.
+            if type(context_length) is int and len(piece.encode("utf-8")) + max_tokens + 128 > context_length:
+                raise TranslationError("context")
+            response = await request(config, token, "/v1/chat/completions", {
+                "model": instance_id,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": piece}],
+                "temperature": 0, "max_tokens": max_tokens, "stop": STOP, "stream": False,
+            })
+            return read_completion(response)
+
+        text, complete = await translate_segments(source, complete_segment)
     return {"status": "translated" if complete else "partial", "text": text}
 
 

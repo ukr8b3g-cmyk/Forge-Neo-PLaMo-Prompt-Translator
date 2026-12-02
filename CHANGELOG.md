@@ -1,5 +1,17 @@
 # Changes / 変更履歴
 
+## v1.3.0 — 2026-12-02
+
+- Switch between LM Studio and local PLaMo 3 Translate 0.8B BF16 in the gear menu.
+- Download the official local model on first Translate, or reuse an existing model folder. Check dependencies and choose CPU or CUDA in settings.
+- Highlight the Copy button when text is available.
+
+### 日本語
+
+- 歯車でLM StudioとローカルBF16を切り替えられるようにしました。
+- 初回の翻訳で公式モデルを取得します。取得済みのフォルダーを指定して再利用できます。設定から依存関係を確認し、CPUまたはCUDAを選べます。
+- 訳文があるとCopyボタンを緑で表示します。
+
 ## v1.2.0 — 2026-11-20
 
 - Enable **Live** to translate automatically 800 ms after typing stops.
